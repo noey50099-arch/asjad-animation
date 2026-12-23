@@ -1,0 +1,353 @@
+
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ASjad Animation</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#101722;color:#eef3fa;font-family:Arial,sans-serif}
+header{padding:22px;background:#192638;text-align:center}
+header h1{margin:0;color:#71d5bd}
+header p{color:#b8c5d5;margin:8px 0 0}
+main{max-width:1100px;margin:22px auto;padding:12px;display:grid;grid-template-columns:310px 1fr;gap:18px}
+.panel,.preview{background:#1a2636;border:1px solid #35465b;border-radius:12px;padding:17px}
+h2{font-size:17px;margin:0 0 15px}
+label{display:block;margin:14px 0 6px;font-size:14px}
+input,select,button{width:100%;padding:11px;border-radius:7px;border:1px solid #45566d;background:#26364a;color:white}
+input[type=range]{padding:0;accent-color:#71d5bd}
+button{cursor:pointer;font-weight:bold;margin-top:10px}
+button.primary{background:#71d5bd;color:#10221e;border:0}
+button:disabled{opacity:.4;cursor:not-allowed}
+canvas{width:100%;height:auto;display:block;background:#080d14;border-radius:8px}
+.info{font-size:12px;color:#aebdce;line-height:1.5}
+#status{font-size:13px;color:#71d5bd;margin-top:12px}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+@media(max-width:800px){main{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<header>
+<h1>ASjad Animation</h1>
+<p>Architectural Image to Video Studio</p>
+</header>
+
+<main>
+<section class="panel">
+<h2>1. Masukkan Gambar</h2>
+<input type="file" id="upload" accept="image/*">
+
+<h2 style="margin-top:22px">2. Gerakan Kamera</h2>
+<label>Pilih gerakan</label>
+<select id="motion">
+<option value="zoomIn">Zoom In</option>
+<option value="zoomOut">Zoom Out</option>
+<option value="left">Geser Kiri</option>
+<option value="right">Geser Kanan</option>
+<option value="up">Naik Perlahan</option>
+<option value="droneIn">Drone Mendekat</option>
+<option value="droneOut">Drone Menjauh</option>
+<option value="droneSweep">Drone Menyapu</option>
+<option value="cinema">Cinematic</option>
+</select>
+
+<label>Kekuatan gerakan: <span id="strengthText">50%</span></label>
+<input id="strength" type="range" min="10" max="100" value="50">
+
+<label>Durasi: <span id="durationText">10 detik</span></label>
+<input id="duration" type="range" min="5" max="30" value="10">
+
+<label>Resolusi video</label>
+<select id="resolution">
+<option value="1280">HD 1280 x 720</option>
+<option value="1920">Full HD 1920 x 1080</option>
+</select>
+
+<label>Frame rate</label>
+<select id="fps">
+<option value="24">24 FPS</option>
+<option value="30">30 FPS</option>
+</select>
+
+<div class="row">
+<button id="previewBtn" class="primary" disabled>Preview</button>
+<button id="stopBtn" disabled>Stop</button>
+</div>
+<button id="exportBtn" disabled>Download Video</button>
+
+<p class="info">
+Format hasil: WebM.<br>
+Gerakan drone merupakan simulasi kamera dari satu gambar, bukan rekonstruksi 3D.
+</p>
+</section>
+
+<section class="preview">
+<h2>Preview Kamera</h2>
+<canvas id="screen" width="1280" height="720"></canvas>
+<div id="status">Silakan upload gambar bangunan.</div>
+<p class="info">Tips: gunakan gambar bangunan dengan resolusi tinggi dan posisi bangunan yang tidak terpotong.</p>
+</section>
+</main>
+
+<script>
+const upload=document.getElementById("upload");
+const canvas=document.getElementById("screen");
+const ctx=canvas.getContext("2d");
+const status=document.getElementById("status");
+const previewBtn=document.getElementById("previewBtn");
+const exportBtn=document.getElementById("exportBtn");
+const stopBtn=document.getElementById("stopBtn");
+
+let image=null;
+let animation=null;
+let recorder=null;
+let recording=false;
+let startTime=0;
+let stream=null;
+
+document.getElementById("strength").oninput=e=>{
+ document.getElementById("strengthText").textContent=e.target.value+"%";
+};
+document.getElementById("duration").oninput=e=>{
+ document.getElementById("durationText").textContent=e.target.value+" detik";
+};
+
+upload.onchange=e=>{
+ const file=e.target.files[0];
+ if(!file)return;
+ const url=URL.createObjectURL(file);
+ const img=new Image();
+ img.onload=()=>{
+  image=img;
+  drawStill();
+  previewBtn.disabled=false;
+  exportBtn.disabled=false;
+  status.textContent="Gambar berhasil dimuat. Siap dianimasikan.";
+  URL.revokeObjectURL(url);
+ };
+ img.onerror=()=>{
+  status.textContent="Gagal membaca gambar.";
+ };
+ img.src=url;
+};
+
+function drawStill(){
+ if(!image)return;
+ ctx.fillStyle="#080d14";
+ ctx.fillRect(0,0,canvas.width,canvas.height);
+ const scale=Math.min(canvas.width/image.width,canvas.height/image.height);
+ const w=image.width*scale;
+ const h=image.height*scale;
+ ctx.drawImage(image,(canvas.width-w)/2,(canvas.height-h)/2,w,h);
+}
+
+function ease(t){
+ return t*t*(3-2*t);
+}
+
+function drawFrame(progress){
+ if(!image)return;
+
+ const p=ease(progress);
+ const strength=Number(document.getElementById("strength").value)/100;
+ const motion=document.getElementById("motion").value;
+
+ let zoom=1;
+ let x=0;
+ let y=0;
+
+ switch(motion){
+  case "zoomIn":
+   zoom=1+0.16*strength*p;
+   break;
+  case "zoomOut":
+   zoom=1+0.16*strength*(1-p);
+   break;
+  case "left":
+   zoom=1.12;
+   x=-0.10*strength*p;
+   break;
+  case "right":
+   zoom=1.12;
+   x=0.10*strength*p;
+   break;
+  case "up":
+   zoom=1.12;
+   y=-0.09*strength*p;
+   break;
+  case "droneIn":
+   zoom=1+0.22*strength*p;
+   x=0.025*Math.sin(p*Math.PI)*strength;
+   y=-0.025*p*strength;
+   break;
+  case "droneOut":
+   zoom=1+0.22*strength*(1-p);
+   x=-0.025*Math.sin(p*Math.PI)*strength;
+   y=0.025*p*strength;
+   break;
+  case "droneSweep":
+   zoom=1.16;
+   x=-0.13*strength+0.26*strength*p;
+   y=-0.035*strength*Math.sin(p*Math.PI);
+   break;
+  case "cinema":
+   zoom=1+0.12*strength*p;
+   x=0.055*strength*Math.sin(p*Math.PI);
+   y=-0.035*strength*p;
+   break;
+ }
+
+ const base=Math.max(canvas.width/image.width,canvas.height/image.height);
+ const scale=base*zoom;
+ const w=image.width*scale;
+ const h=image.height*scale;
+ const dx=(canvas.width-w)/2+x*canvas.width;
+ const dy=(canvas.height-h)/2+y*canvas.height;
+
+ ctx.fillStyle="#080d14";
+ ctx.fillRect(0,0,canvas.width,canvas.height);
+ ctx.drawImage(image,dx,dy,w,h);
+}
+
+function stopAnimation(){
+ if(animation){
+  cancelAnimationFrame(animation);
+  animation=null;
+ }
+ recording=false;
+ stopBtn.disabled=true;
+}
+
+function runPreview(){
+ if(!image)return;
+ stopAnimation();
+ const duration=Number(document.getElementById("duration").value)*1000;
+ startTime=performance.now();
+ stopBtn.disabled=false;
+ status.textContent="Preview kamera sedang berjalan...";
+ function frame(now){
+  const p=Math.min(1,(now-startTime)/duration);
+  drawFrame(p);
+  if(p<1){
+   animation=requestAnimationFrame(frame);
+  }else{
+   animation=null;
+   stopBtn.disabled=true;
+   status.textContent="Preview selesai.";
+  }
+ }
+ animation=requestAnimationFrame(frame);
+}
+
+previewBtn.onclick=runPreview;
+stopBtn.onclick=()=>{
+ stopAnimation();
+ drawStill();
+ status.textContent="Animasi dihentikan.";
+};
+
+exportBtn.onclick=()=>{
+ if(!image)return;
+ if(!canvas.captureStream||!window.MediaRecorder){
+  status.textContent="Gunakan Chrome atau Edge terbaru untuk ekspor video.";
+  return;
+ }
+ if(recording)return;
+
+ const width=Number(document.getElementById("resolution").value);
+ const height=Math.round(width*9/16);
+ const fps=Number(document.getElementById("fps").value);
+ const duration=Number(document.getElementById("duration").value)*1000;
+
+ const output=document.createElement("canvas");
+ output.width=width;
+ output.height=height;
+ const outCtx=output.getContext("2d");
+
+ const videoStream=output.captureStream(fps);
+ let mime="video/webm;codecs=vp9";
+ if(!MediaRecorder.isTypeSupported(mime)){
+  mime="video/webm";
+ }
+ try{
+  recorder=new MediaRecorder(videoStream,{
+   mimeType:mime,
+   videoBitsPerSecond:width===1920?8000000:4500000
+  });
+ }catch(err){
+  status.textContent="Browser tidak dapat membuat video.";
+  return;
+ }
+
+ const chunks=[];
+ recorder.ondataavailable=e=>{
+  if(e.data.size)chunks.push(e.data);
+ };
+ recorder.onstop=()=>{
+  const blob=new Blob(chunks,{type:"video/webm"});
+  const url=URL.createObjectURL(blob);
+  const a=document.createElement("a");
+  a.href=url;
+  a.download="ASjad_Animation.webm";
+  a.click();
+  setTimeout(()=>URL.revokeObjectURL(url),5000);
+  videoStream.getTracks().forEach(t=>t.stop());
+  exportBtn.disabled=false;
+  previewBtn.disabled=false;
+  stopBtn.disabled=true;
+  recording=false;
+  drawStill();
+  status.textContent="Video berhasil dibuat dan diunduh!";
+ };
+
+ recording=true;
+ exportBtn.disabled=true;
+ previewBtn.disabled=true;
+ stopBtn.disabled=true;
+ recorder.start();
+
+ const start=performance.now();
+ function render(now){
+  const p=Math.min(1,(now-start)/duration);
+  const scale=width/canvas.width;
+  outCtx.setTransform(scale,0,0,scale,0,0);
+  drawFrameTo(outCtx,p);
+  if(p<1){
+   animation=requestAnimationFrame(render);
+  }else{
+   animation=null;
+   recorder.stop();
+  }
+ }
+ function drawFrameTo(target,p){
+  const old=ctx;
+  // Render at the selected output resolution.
+  const motion=document.getElementById("motion").value;
+  const strength=Number(document.getElementById("strength").value)/100;
+  const q=ease(p);
+  let zoom=1,x=0,y=0;
+  switch(motion){
+   case "zoomIn":zoom=1+0.16*strength*q;break;
+   case "zoomOut":zoom=1+0.16*strength*(1-q);break;
+   case "left":zoom=1.12;x=-0.10*strength*q;break;
+   case "right":zoom=1.12;x=0.10*strength*q;break;
+   case "up":zoom=1.12;y=-0.09*strength*q;break;
+   case "droneIn":zoom=1+0.22*strength*q;x=0.025*Math.sin(q*Math.PI)*strength;y=-0.025*q*strength;break;
+   case "droneOut":zoom=1+0.22*strength*(1-q);x=-0.025*Math.sin(q*Math.PI)*strength;y=0.025*q*strength;break;
+   case "droneSweep":zoom=1.16;x=-0.13*strength+0.26*strength*q;y=-0.035*strength*Math.sin(q*Math.PI);break;
+   case "cinema":zoom=1+0.12*strength*q;x=0.055*strength*Math.sin(q*Math.PI);y=-0.035*strength*q;break;
+  }
+  const base=Math.max(width/image.width,height/image.height);
+  const z=base*zoom;
+  const w=image.width*z,h=image.height*z;
+  target.fillStyle="#080d14";
+  target.fillRect(0,0,width,height);
+  target.drawImage(image,(width-w)/2+x*width,(height-h)/2+y*height,w,h);
+ }
+ animation=requestAnimationFrame(render);
+ status.textContent="Sedang membuat video. Jangan tutup halaman ini...";
+};
+</script>
+</body>
+</html>
